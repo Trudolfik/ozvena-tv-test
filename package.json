@@ -1,10 +1,11 @@
 {
   "name": "ozvena-tv-probe",
   "appName": "Ozvena TV TEST",
-  "description": "Test dostupnosti MessagePort bez Gemini",
-  "version": "0.5.1",
+  "description": "Test místní služby TV bez Gemini",
+  "version": "0.5.2",
   "packageType": "mods",
   "websiteURL": "https://www.youtube.com/tv",
   "main": "test.js",
+  "serviceFile": "service.js",
   "keys": []
 }
