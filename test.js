@@ -1,7 +1,7 @@
 ;(()=>{
 'use strict'
-if(window!==window.top||window.__oz041)return
-window.__oz041=true
+if(window!==window.top||window.__oz05)return
+window.__oz05=true
 // The input clock counts seconds of sound actually played by YouTube.
 // If the user selects 1.5×, 1 s on this clock already contains 1.5 s of media.
 const IN_RATE = 16000
@@ -59,186 +59,249 @@ function median(values) {
   const sorted=values.slice().sort((a,b)=>a-b)
   return sorted[Math.floor(sorted.length/2)]
 }
-function contains(v, start, end) {
-  for (let i=0; i<v.seekable.length; i++) {
-    if (v.seekable.start(i)<=start && v.seekable.end(i)>=end) return true
-  }
-  return false
+const model='models/gemini-4-live-translate'
+const endpoint='wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token='
+function encode(a) {
+  const bytes=new Uint8Array(a.length*2), dv=new DataView(bytes.buffer)
+  for(let i=0;i<a.length;i++) dv.setInt16(i*2,a[i],true)
+  return btoa(String.fromCharCode.apply(null,bytes))
 }
-let last, url, ticks=0
-const timer = setInterval(()=>{
-  const v=Array.from(document.querySelectorAll('video')).filter(eligible)
-    .sort((a,b)=>b.offsetWidth-a.offsetWidth)[0]
-  if (!v || v!==last || v.currentSrc!==url) {
-    last=v
-    url=v && v.currentSrc
-    ticks=0
-    return
-  }
-  if (++ticks<10) return
+function decode(s) {
+  if(typeof s!=='string'||s.length>768000) throw Error()
+  const raw=atob(s)
+  if(raw.length%2 || !raw.length) throw Error()
+  const a=new Float32Array(raw.length/2)
+  for(let i=0;i<a.length;i++) a[i]=((raw.charCodeAt(2*i)|raw.charCodeAt(2*i+1)<<8)<<16>>16)/32768
+  return a
+}
+let ticks=0, last, url
+const timer=setInterval(()=>{
+  const v=Array.from(document.querySelectorAll('video')).filter(eligible).sort((a,b)=>b.offsetWidth-a.offsetWidth)[0]
+  if(!v || last!==v || url!==v.currentSrc) { ticks=0; last=v; url=v&&v.currentSrc; return }
+  if(++ticks<10) return
   clearInterval(timer)
   run(v)
 },500)
-
-async function run(v) {
+function run(v) {
+  const host=document.createElement('div')
   const panel=document.createElement('div')
-  panel.style.cssText='position:fixed;top:5%;left:4%;max-width:85%;z-index:2147483647;padding:22px;background:#111438f5;color:white;font:26px/1.35 sans-serif;white-space:pre-line;pointer-events:none'
-  document.body.appendChild(panel)
-  const estimates=[]
-  let samples=0, stats=''
-  function show(msg) { panel.textContent='Ozvěna TV 0.4.1 · test synchronizace\n'+msg+stats }
-  let phase='init', ctx, gain, source, proc, zero, echo, level, pcm, clip
-  let watchdog, monitor, start, anchor, maxDiff=0, pos=0, peak=0
-  const listeners=[]
-  function listen(type, fn) {
-    v.addEventListener(type,fn)
-    listeners.push([type,fn])
+  panel.style.cssText='position:fixed;top:5%;left:4%;max-width:85%;z-index:2147483647;padding:22px;background:#111438f5;color:white;font:26px/1.35 sans-serif;white-space:pre-line'
+  host.attachShadow({mode:'closed'}).appendChild(panel)
+  document.body.appendChild(host)
+  function show(msg){panel.textContent='Ozvěna TV 0.5.0 · český překlad\n'+msg}
+  if(v.mediaKeys || !url || (new URL(url).origin!==location.origin && v.crossOrigin===null) ||
+     !Number.isFinite(v.duration) || v.playbackRate!==1) {
+    show('Vyber běžné nechráněné video s rychlostí 1×.')
+    return setTimeout(()=>host.remove(),10000)
   }
-  function finish(msg) {
-    if (phase==='done') return
-    phase='done'
-    clearTimeout(watchdog)
-    clearInterval(monitor)
-    for (const [type,fn] of listeners) v.removeEventListener(type,fn)
-    // Keep the original media path alive until the page closes.
-    if (gain) gain.gain.value=1
-    if (echo) {
-      echo.onended=null
-      try { echo.stop() } catch (_) {}
-      echo.disconnect()
-    }
-    if (level) level.disconnect()
-    if (proc) {
-      proc.onaudioprocess=null
-      proc.disconnect()
-      if (source) try { source.disconnect(proc) } catch (_) {}
-    }
-    if (zero) zero.disconnect()
-    if (pcm) pcm.fill(0)
-    pcm=clip=echo=null
+  show('Do Google Gemini odejde zvuk videa. Možné poplatky.\nPouze jednorázový token. Nikdy nevkládej API klíč.\n')
+  const field=document.createElement('input')
+  field.type='password'; field.autocomplete='off'; field.placeholder='Pouze auth_tokens/…'
+  field.style.cssText='display:block;background:white;color:black;font:24px sans-serif;padding:10px;width:90%'
+  panel.appendChild(field)
+  let state='idle', live=false, ws, ctx, gain, source, proc, zero, monitor, timeout, drain
+  let sent=0,  first=null, inputAt, next=0, samples=0, start, voiceSize=0
+  const estimates=[], voices=[], playing=new Set(), listeners=[]
+  function stop(message) {
+    if(state==='done')return
+    state='done';field.value='';window.removeEventListener('keydown',keys,true)
+    clearInterval(monitor);clearTimeout(timeout);clearTimeout(drain)
+    for(const [name,fn] of listeners)v.removeEventListener(name,fn)
+    window.removeEventListener('pagehide',cancel)
+    if(gain)gain.gain.value=1
+    if(proc){proc.onaudioprocess=null;proc.disconnect();if(source)try{source.disconnect(proc)}catch(_){}}
+    if(zero)zero.disconnect()
+    if(ws){ws.onclose=ws.onerror=ws.onmessage=ws.onopen=null;try{ws.close()}catch(_){}}
+    for(const s of playing){s.onended=null;try{s.stop()}catch(_){}s.disconnect()}
+    playing.clear();voices.length=0
+    show(message+'\nOdesláno '+(sent/10).toFixed(1)+' s zvuku'+(first===null?'':' · první zvuk po '+first+' ms'))
+    setTimeout(()=>host.remove(),45000)
+  }
+  const cancel=()=>stop('Zastaveno · změna přehrávání')
+  function valid(){return eligible(v)&&v.currentSrc===url&&v.playbackRate===1&&!v.mediaKeys&&!document.hidden}
+  function listen(name,fn){listeners.push([name,fn]);v.addEventListener(name,fn)}
+  function status(msg){
     show(msg)
-    setTimeout(()=>panel.remove(),60000)
+    button('Zastavit',()=>stop('Zastaveno'))
   }
-  const cancel=()=>finish('Test přerušen · '+(v.currentSrc!==url ? 'změna zdroje' :
-    problem(v) || 'změna přehrávání'))
-  function replay() {
-    if (phase!=='ready' || v.seeking || v.readyState<2) return
+  function button(label,fn){
+    const b=document.createElement('button');b.textContent=label
+    b.style.cssText='background:#164f70;color:white;font:22px sans-serif;margin:10px;padding:12px;outline-offset:3px'
+    b.onclick=e=>{if(e.isTrusted)fn()};panel.appendChild(b)
+  }
+  function play(a,when,offset=0){
+    const buf=ctx.createBuffer(1,a.length,VOICE_RATE)
+    buf.getChannelData(0).set(a)
+    const s=ctx.createBufferSource();s.buffer=buf;s.connect(ctx.destination)
+    s.onended=()=>{
+      playing.delete(s);s.disconnect()
+      if(!playing.size) {
+        gain.gain.value=1
+        if(!live||state==='tail')stop('Hotovo · původní zvuk obnoven')
+      }
+    }
+    playing.add(s);s.start(when,offset);gain.gain.value=0.15
+  }
+  function replay(){
+    if(state!=='ready'||v.seeking||v.readyState<2)return
+    if(!valid())return cancel()
     const offset=v.currentTime-start
-    if (offset < -1 || offset > 0.5) return finish('Návrat mimo vzorek')
-    if (offset < 0) return
-    if (!eligible(v) || ctx.state!=='running') return cancel()
-    echo=ctx.createBufferSource()
-    echo.buffer=clip
-    level=ctx.createGain()
-    level.gain.value=0.85
-    echo.connect(level)
-    level.connect(ctx.destination)
-    echo.onended=()=>{
-      if (phase!=='play') return
-      maxDiff=Math.max(maxDiff,Math.abs(v.currentTime-start-seconds))
-      finish('Hotovo · původní zvuk obnoven\nNejvětší rozdíl časovačů ≈ '+Math.round(maxDiff*1000)+' ms\nSeděla řeč k pohybu úst?')
-    }
-    anchor=ctx.currentTime-offset
-    phase='play'
-    echo.start(0,offset)
-    gain.gain.value=0.10
-    show('2/2 · přehrávám vzorek přes ztišený originál\nSleduj pohyb úst a poslouchej případnou ozvěnu.')
+    if(offset<0)return
+    if(offset>.5||offset>=voiceSize/VOICE_RATE)return stop('Návrat mimo vzorek')
+    const audio=new Float32Array(voiceSize)
+    let i=0
+    for(const a of voices){audio.set(a,i);i+=a.length}
+    voices.length=0
+    state='playing'
+    status('Česká ukázka · sleduj soulad řeči s obrazem')
+    play(audio,ctx.currentTime,offset)
   }
-  function rewind() {
-    if (peak<32) return finish('Ve vzorku chybí zvuk')
-    if (v.currentSrc!==url) return finish('Zdroj videa se změnil · návrat vynechán')
-    const reason=problem(v)
-    if (reason) return finish(reason+' · návrat vynechán')
-    if (v.playbackRate!==1) return finish('Rychlost není 1×')
-    // Estimate the same media start from every audio block. Ignore isolated
-    // jitter but reject sustained drift and jumps at the end of recording.
-    const n=estimates.length
-    const part=Math.max(1,Math.floor(n/5))
+  function complete(){
+    if(state!=='drain')return
+    if(!voiceSize)return stop('Gemini nevrátilo hlas')
+    ws.onclose=ws.onerror=ws.onmessage=null;ws.close()
+    if(live){
+      state='tail'
+      if(!playing.size)stop('Hotovo · původní zvuk obnoven')
+      return
+    }
+    if(!valid())return cancel()
     start=median(estimates)
-    const drift=median(estimates.slice(-part))-median(estimates.slice(0,part))
-    const endError=estimates[n-1]-start
-    const deviations=estimates.map(t=>Math.abs(t-start)).sort((a,b)=>a-b)
-    const spread=deviations[Math.floor(n*0.9)]
-    const ms=x=>Math.round(x*1000)
-    stats='\nPosun '+ms(drift)+' ms · rozptyl 90 % do '+ms(spread)+' ms'+
-      '\nOdchylka na konci '+ms(endError)+' ms · '+n+' bloků'
-    if (n<10 || !Number.isFinite(start+drift+spread+endError))
-      return finish('Nedostatek údajů o čase')
-    if (Math.abs(drift)>0.20) return finish('Čas videa se rozchází se zvukem')
-    if (spread>0.15) return finish('Čas videa příliš kolísá')
-    if (Math.abs(endError)>0.25) return finish('Skok času na konci vzorku')
-    if (!contains(v,start-0.35,v.currentTime)) return finish('Úsek nelze přetočit')
-    clip=ctx.createBuffer(1,seconds*VOICE_RATE,VOICE_RATE)
-    const out=clip.getChannelData(0)
-    for (let i=0;i<out.length;i++) {
-      const t=i*IN_RATE/VOICE_RATE, k=Math.floor(t), f=t-k
-      out[i]=((1-f)*pcm[k]+f*pcm[Math.min(k+1,pcm.length-1)])/32768
-    }
-    pcm.fill(0)
-    pcm=null
-    phase='seek'
-    show('Vracím video o přibližně 6 sekund…')
-    v.currentTime=start-0.35
+    const target=start-.35
+    let ok=false
+    for(let i=0;i<v.seekable.length;i++)if(v.seekable.start(i)<=target&&v.seekable.end(i)>=v.currentTime)ok=true
+    if(!ok||!Number.isFinite(start)||Math.abs(estimates[estimates.length-1]-start)>.25||
+        Math.abs(v.currentTime-start)>16)return stop('Nepřesný čas · návrat vynechán')
+    state='seek';status('Vracím video na začátek ukázky…')
+    v.currentTime=target
   }
-  try {
-    if (v.playbackRate!==1 || !Number.isFinite(v.duration) || v.duration-v.currentTime<seconds+2 ||
-        v.currentTime<0.5 || !contains(v,v.currentTime-0.35,v.currentTime))
-      return finish('Vyber běžné delší video s posuvníkem a rychlostí 1×.')
-    if (v.mediaKeys || !url || (new URL(url).origin!==location.origin && v.crossOrigin===null))
-      return finish('Nepřístupný zdroj zvuku')
-    show('Připravuji test…')
-    for (const name of ['pause','emptied','ended','volumechange','ratechange','error','loadstart']) listen(name,cancel)
-    listen('waiting',()=>{ if (phase==='capture' || phase==='play') cancel() })
-    listen('seeking',()=>{ if (phase!=='seek') cancel() })
-    listen('seeked',()=>{
-      if (phase!=='seek') return cancel()
-      phase='ready'
-    })
-    watchdog=setTimeout(()=>finish('Vypršel čas testu'),22000)
-    ctx=new AudioContext()
-    await ctx.resume()
-    if (phase==='done' || !eligible(v) || v.currentSrc!==url) return cancel()
-    gain=ctx.createGain()
-    gain.connect(ctx.destination)
+  function schedule(ms){
+    clearTimeout(drain)
+    drain=setTimeout(()=>{try{complete()}catch(_){stop('Chyba při návratu')}},ms)
+  }
+  function send(data){
+    if(ws.readyState!==1||ws.bufferedAmount>192000)throw Error()
+    ws.send(JSON.stringify(data))
+  }
+  function capture(){
+    if(state!=='connecting'||!valid()||ctx.state!=='running')return cancel()
+    gain=ctx.createGain();gain.connect(ctx.destination)
     proc=ctx.createScriptProcessor(2048,2,2)
-    zero=ctx.createGain()
-    zero.gain.value=0
-    zero.connect(ctx.destination)
-    source=ctx.createMediaElementSource(v)
-    source.connect(gain)
-    pcm=new Int16Array(seconds*IN_RATE)
+    zero=ctx.createGain();zero.gain.value=0;zero.connect(ctx.destination)
+    source=ctx.createMediaElementSource(v);source.connect(gain)
     const pack=new Packetizer(ctx.sampleRate,chunk=>{
-      if (phase!=='capture') return
-      pcm.set(chunk,pos)
-      pos+=chunk.length
-      for (const x of chunk) peak=Math.max(peak,Math.abs(x))
-      if (pos===pcm.length) rewind()
+      if(state!=='capture')return
+      if(!valid())return cancel()
+      if(!sent)inputAt=performance.now()
+      send({realtimeInput:{audio:{data:encode(chunk),mimeType:'audio/pcm;rate=16000'}}})
+      sent++
+      if(sent===(live?300:seconds*10)){
+        state='drain'
+        send({realtimeInput:{audioStreamEnd:true}})
+        status('Čekám na dokončení překladu…')
+        schedule(6000)
+      }
     })
-    phase='capture'
-    show('1/2 · ukládám 6 sekund řeči do paměti TV\nVideo se jednou vrátí. Nech ho běžet.')
+    state='capture';status(live?'Živý překlad · až 30 s se zpožděním':'Překládám šest sekund řeči…')
     proc.onaudioprocess=e=>{
-      if (phase!=='capture') return
-      try {
-        const input=e.inputBuffer
-        samples+=input.length
+      if(state!=='capture')return
+      try{
+        const a=e.inputBuffer
+        samples+=a.length
         estimates.push(v.currentTime-samples/ctx.sampleRate)
-        pack.write(input.getChannelData(0),input.getChannelData(1))
-      } catch (_) { finish('Chyba zpracování vzorku') }
+        pack.write(a.getChannelData(0),a.getChannelData(1))
+      }catch(_){stop('Odesílání zvuku přerušeno')}
     }
-    source.connect(proc)
-    proc.connect(zero)
+    source.connect(proc);proc.connect(zero)
+  }
+  function receive(e){
+    try{
+      const data=JSON.parse(typeof e.data==='string'?e.data:new TextDecoder().decode(e.data))
+      if(data.error||data.goAway)return stop('Gemini ukončilo spojení')
+      if(data.setupComplete)return capture()
+      if(state!=='capture'&&state!=='drain')return
+      const content=data.serverContent
+      if(!content||!sent)return
+      if(!valid())return cancel()
+      for(const part of (content.modelTurn||{}).parts||[]){
+        const a=part.inlineData
+        if(!a)continue
+        if(!/^audio\/pcm(?:;\s*rate=24000)?$/i.test(a.mimeType||''))return stop('Neznámý formát zvuku')
+        const samples=decode(a.data)
+        voiceSize+=samples.length
+        if(voiceSize>(live?45:10)*VOICE_RATE)return stop('Příliš dlouhá odpověď')
+        if(first===null)first=Math.round(performance.now()-inputAt)
+        if(live){
+          next=Math.max(next,ctx.currentTime+.04)
+          if(next-ctx.currentTime>4)return stop('Překlad se příliš opožďuje')
+          play(samples,next)
+          next+=samples.length/VOICE_RATE
+        }else voices.push(samples)
+        if(state==='drain')schedule(2000)
+      }
+      if(state==='drain'&&content.turnComplete&&voiceSize)schedule(1100)
+    }catch(_){stop('Chyba při zpracování odpovědi')}
+  }
+  async function begin(mode){
+    if(state!=='idle')return
+    const token=field.value.trim();field.value=''
+    if(!/^auth_tokens\/[^\s]{12,8192}$/.test(token))return stop('Vyžadován jednorázový token · nic neodesláno')
+    if(!valid()||v.duration-v.currentTime<(mode?40:18))return stop('Vyber delší video s řečí')
+    clearTimeout(timeout)
+    live=mode;state='connecting'
+    status('Připojuji Gemini…')
+    for(const n of ['pause','emptied','ended','ratechange','error','loadstart','volumechange'])listen(n,cancel)
+    listen('waiting',()=>{if(state!=='seek'&&state!=='ready')cancel()})
+    listen('seeking',()=>{if(state!=='seek')cancel()})
+    listen('seeked',()=>{if(state==='seek')state='ready';else cancel()})
+    window.addEventListener('pagehide',cancel)
+    timeout=setTimeout(()=>stop('Čas testu vypršel'),live?55000:40000)
     monitor=setInterval(()=>{
-      try {
-        if (!v.isConnected || v.currentSrc!==url || ad(v) || v.paused || v.muted ||
-            v.playbackRate!==1 || ctx.state!=='running') return cancel()
-        if (phase==='ready') replay()
-        if (phase==='play') {
-          const diff=Math.abs((v.currentTime-start)-(ctx.currentTime-anchor))
-          maxDiff=Math.max(maxDiff,diff)
-          if (diff>0.35) finish('Časovače se rozešly o více než 350 ms · test zastaven')
-        }
-      } catch (_) { finish('Chyba při přehrávání vzorku') }
-    },25)
-  } catch (_) { finish('Test není v tomto přehrávači dostupný') }
+      try{
+        if(state==='seek'||state==='ready'){
+          if(v.currentSrc!==url||ad(v)||document.hidden)return cancel()
+          replay()
+        }else if(!valid())cancel()
+      }catch(_){stop('Chyba časování')}
+    },35)
+    try{
+      ctx=new AudioContext()
+      await ctx.resume()
+      if(state==='done'||!valid())return cancel()
+      ws=new WebSocket(endpoint+encodeURIComponent(token))
+      ws.binaryType='arraybuffer'
+      ws.onopen=()=>{
+        try{send({setup:{model,generationConfig:{responseModalities:['AUDIO'],
+          translationConfig:{targetLanguageCode:'cs',echoTargetLanguage:false}}}})}
+        catch(_){stop('Spojení selhalo')}
+      }
+      ws.onmessage=receive
+      ws.onclose=ws.onerror=()=>stop('Spojení nedostupné · zkontroluj platnost tokenu a přístup ke Gemini')
+    }catch(_){stop('Připojení nelze spustit')}
+  }
+  timeout=setTimeout(()=>stop('Zadání tokenu vypršelo'),180000)
+  button('Odeslat 6 s a vrátit',()=>begin(false))
+  button('Odeslat 30 s živě',()=>begin(true))
+  button('Zrušit',cancel)
+  const controls=Array.from(panel.children)
+  let index=0
+  controls.forEach((c,i)=>c.onfocus=()=>{index=i})
+  function keys(e){
+    if(state==='done'||!e.isTrusted)return
+    const k=e.keyCode
+    if(state!=='idle'){
+      if(k===10009||k===27){e.preventDefault();e.stopImmediatePropagation();cancel()}
+      return
+    }
+    if(k===10009||k===27){cancel();return}
+    if(![37,38,39,40,13].includes(k))return
+    if(index===0&&[37,39,13].includes(k)){e.stopImmediatePropagation();return}
+    e.preventDefault();e.stopImmediatePropagation()
+    if(k===13){if(index===3)cancel();else begin(index===2);return}
+    index=Math.max(0,Math.min(3,index+([37,38].includes(k)?-1:1)))
+    controls[index].focus()
+  }
+  window.addEventListener('keydown',keys,true)
+  field.focus()
 }
 })()
