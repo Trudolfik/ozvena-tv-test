@@ -1,0 +1,10 @@
+{
+  "name": "ozvena-tv-probe",
+  "appName": "Ozvena TV TEST",
+  "description": "Test obrazu a zvuku bez Gemini",
+  "version": "0.2.0",
+  "packageType": "mods",
+  "websiteURL": "https://www.youtube.com/tv",
+  "main": "test.js",
+  "keys": []
+}
