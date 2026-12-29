@@ -1,8 +1,8 @@
 {
   "name": "ozvena-tv-probe",
   "appName": "Ozvena TV TEST",
-  "description": "Test místní služby TV bez Gemini",
-  "version": "0.5.2",
+  "description": "Test spojení s aplikací Ozvena Spojeni",
+  "version": "0.5.3",
   "packageType": "mods",
   "websiteURL": "https://www.youtube.com/tv",
   "main": "test.js",
