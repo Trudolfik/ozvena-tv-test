@@ -1,8 +1,8 @@
 {
   "name": "ozvena-tv-probe",
   "appName": "Ozvena TV TEST",
-  "description": "Test synchronizace · návrat o 6 sekund bez Gemini",
-  "version": "0.4.0",
+  "description": "Test synchronizace · měření časovačů bez Gemini",
+  "version": "0.4.1",
   "packageType": "mods",
   "websiteURL": "https://www.youtube.com/tv",
   "main": "test.js",

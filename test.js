@@ -1,7 +1,7 @@
 ;(()=>{
 'use strict'
-if(window!==window.top||window.__oz04)return
-window.__oz04=true
+if(window!==window.top||window.__oz041)return
+window.__oz041=true
 // The input clock counts seconds of sound actually played by YouTube.
 // If the user selects 1.5×, 1 s on this clock already contains 1.5 s of media.
 const IN_RATE = 16000
@@ -43,9 +43,22 @@ class Packetizer {
 
 const seconds = 6
 const ad = v => v.closest('.ad-showing,.ad-interrupting,.ytp-ad-player-overlay')
-const eligible = v => v.isConnected && !v.paused && !v.ended && !v.seeking &&
-  !v.muted && v.volume > 0 && v.readyState >= 2 && v.videoWidth && v.offsetWidth &&
-  v.currentTime > 0 && !ad(v)
+function problem(v) {
+  if (!v.isConnected) return 'Přehrávač byl odpojen'
+  if (v.paused || v.ended) return 'Video stojí'
+  if (v.seeking) return 'Probíhá posun videa'
+  if (v.muted || !(v.volume>0)) return 'Zvuk je vypnutý'
+  if (v.readyState<2) return 'Video čeká na data'
+  if (!v.videoWidth || !v.offsetWidth) return 'Přehrávač není viditelný'
+  if (!(v.currentTime>0)) return 'Není dostupný čas videa'
+  if (ad(v)) return 'Probíhá reklama'
+  return ''
+}
+const eligible = v => !problem(v)
+function median(values) {
+  const sorted=values.slice().sort((a,b)=>a-b)
+  return sorted[Math.floor(sorted.length/2)]
+}
 function contains(v, start, end) {
   for (let i=0; i<v.seekable.length; i++) {
     if (v.seekable.start(i)<=start && v.seekable.end(i)>=end) return true
@@ -71,7 +84,9 @@ async function run(v) {
   const panel=document.createElement('div')
   panel.style.cssText='position:fixed;top:5%;left:4%;max-width:85%;z-index:2147483647;padding:22px;background:#111438f5;color:white;font:26px/1.35 sans-serif;white-space:pre-line;pointer-events:none'
   document.body.appendChild(panel)
-  function show(msg) { panel.textContent='Ozvěna TV 0.4.0 · test synchronizace\n'+msg }
+  const estimates=[]
+  let samples=0, stats=''
+  function show(msg) { panel.textContent='Ozvěna TV 0.4.1 · test synchronizace\n'+msg+stats }
   let phase='init', ctx, gain, source, proc, zero, echo, level, pcm, clip
   let watchdog, monitor, start, anchor, maxDiff=0, pos=0, peak=0
   const listeners=[]
@@ -104,7 +119,8 @@ async function run(v) {
     show(msg)
     setTimeout(()=>panel.remove(),60000)
   }
-  const cancel=()=>finish('Test přerušen · změna přehrávání')
+  const cancel=()=>finish('Test přerušen · '+(v.currentSrc!==url ? 'změna zdroje' :
+    problem(v) || 'změna přehrávání'))
   function replay() {
     if (phase!=='ready' || v.seeking || v.readyState<2) return
     const offset=v.currentTime-start
@@ -130,8 +146,27 @@ async function run(v) {
   }
   function rewind() {
     if (peak<32) return finish('Ve vzorku chybí zvuk')
-    if (!eligible(v) || v.currentSrc!==url || Math.abs(v.currentTime-start-seconds)>0.25)
-      return finish('Nestabilní přehrávání · návrat vynechán')
+    if (v.currentSrc!==url) return finish('Zdroj videa se změnil · návrat vynechán')
+    const reason=problem(v)
+    if (reason) return finish(reason+' · návrat vynechán')
+    if (v.playbackRate!==1) return finish('Rychlost není 1×')
+    // Estimate the same media start from every audio block. Ignore isolated
+    // jitter but reject sustained drift and jumps at the end of recording.
+    const n=estimates.length
+    const part=Math.max(1,Math.floor(n/5))
+    start=median(estimates)
+    const drift=median(estimates.slice(-part))-median(estimates.slice(0,part))
+    const endError=estimates[n-1]-start
+    const deviations=estimates.map(t=>Math.abs(t-start)).sort((a,b)=>a-b)
+    const spread=deviations[Math.floor(n*0.9)]
+    const ms=x=>Math.round(x*1000)
+    stats='\nPosun '+ms(drift)+' ms · rozptyl 90 % do '+ms(spread)+' ms'+
+      '\nOdchylka na konci '+ms(endError)+' ms · '+n+' bloků'
+    if (n<10 || !Number.isFinite(start+drift+spread+endError))
+      return finish('Nedostatek údajů o čase')
+    if (Math.abs(drift)>0.20) return finish('Čas videa se rozchází se zvukem')
+    if (spread>0.15) return finish('Čas videa příliš kolísá')
+    if (Math.abs(endError)>0.25) return finish('Skok času na konci vzorku')
     if (!contains(v,start-0.35,v.currentTime)) return finish('Úsek nelze přetočit')
     clip=ctx.createBuffer(1,seconds*VOICE_RATE,VOICE_RATE)
     const out=clip.getChannelData(0)
@@ -185,7 +220,8 @@ async function run(v) {
       if (phase!=='capture') return
       try {
         const input=e.inputBuffer
-        if (!pos && start===undefined) start=v.currentTime-input.length/ctx.sampleRate
+        samples+=input.length
+        estimates.push(v.currentTime-samples/ctx.sampleRate)
         pack.write(input.getChannelData(0),input.getChannelData(1))
       } catch (_) { finish('Chyba zpracování vzorku') }
     }
