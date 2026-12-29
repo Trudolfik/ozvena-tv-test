@@ -1,8 +1,8 @@
 {
   "name": "ozvena-tv-probe",
   "appName": "Ozvena TV TEST",
-  "description": "Český překlad · 6 s s návratem nebo 30 s živě",
-  "version": "0.5.0",
+  "description": "Test dostupnosti MessagePort bez Gemini",
+  "version": "0.5.1",
   "packageType": "mods",
   "websiteURL": "https://www.youtube.com/tv",
   "main": "test.js",
