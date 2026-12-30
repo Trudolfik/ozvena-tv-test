@@ -1,56 +1,98 @@
 (function(){
 'use strict'
-var http=require('http'),app='OzvLink053.Test',state='start',local,watch,attempts=0,finished=false
+var http=require('http'),app='OzvLink053.Test',local,watch,finished=false
+var d={version:'0.5.4',state:'start',step:'start',error:'-',local:'-',remote:'-',reply:'-',launch:'-',attempts:0}
+function err(e){
+ var n=e&&e.name
+ return ['SecurityError','InvalidAccessError','NotFoundError','UnknownError','InvalidValuesError','TypeMismatchError','NotSupportedError','TypeError','ReferenceError','Error'].indexOf(n)>=0?n:'OtherError'
+}
+function trust(p){
+ if(!p)return 'missing'
+ if(p.isTrusted===true)return 'true'
+ if(p.isTrusted===false)return 'false'
+ if(typeof p.isTrusted==='undefined')return 'undefined'
+ return 'other'
+}
 function finish(s){
  if(finished)return
- finished=true;state=s
+ finished=true;d.state=s
  if(watch!==undefined)try{local.removeMessagePortListener(watch)}catch(e){}
 }
 function send(port,value){port.sendMessage([{key:'probe',value:value}],local)}
 function poll(){
  if(finished)return
- if(++attempts>35)return finish('timeout')
+ if(d.attempts>=35)return finish('timeout')
+ d.attempts++
+ d.step='remote';d.error='-'
+ var remote
  try{
-  var remote=tizen.messageport.requestTrustedRemoteMessagePort(app,'OzLink053')
-  if(!remote.isTrusted)return finish('trust')
-  send(remote,'ping')
- }catch(e){if(e.name==='SecurityError')return finish('trust')}
- if(!finished)setTimeout(poll,500)
+  remote=tizen.messageport.requestTrustedRemoteMessagePort(app,'OzLink053')
+  d.remote=trust(remote)
+ }catch(e){
+  d.error=err(e)
+  if(d.error!=='NotFoundError'&&d.error!=='UnknownError')return finish('failed')
+  return setTimeout(poll,500)
+ }
+ if(d.remote!=='true')return finish('failed')
+ d.step='send'
+ try{send(remote,'ping')}catch(e){
+  d.error=err(e)
+  if(d.error!=='NotFoundError'&&d.error!=='UnknownError')return finish('failed')
+  return setTimeout(poll,500)
+ }
+ if(finished)return
+ d.step='reply'
+ setTimeout(poll,500)
 }
 function launch(){
+ d.step='local'
  try{
   local=tizen.messageport.requestTrustedLocalMessagePort('OzReply053')
-  if(!local.isTrusted)return finish('trust')
+  d.local=trust(local)
+ }catch(e){d.error=err(e);return finish('failed')}
+ if(d.local!=='true')return finish('failed')
+ d.step='listener'
+ try{
   watch=local.addMessagePortListener(function(data,remote){
-   if(finished||!remote||!remote.isTrusted||remote.appId!==app||remote.messagePortName!=='OzLink053'||data.length!==1||data[0].key!=='probe'||data[0].value!=='pong')return
-   try{send(remote,'ok');finish('ok')}catch(e){finish('reply')}
+   if(finished)return
+   if(!data||data.length!==1||data[0].key!=='probe'||data[0].value!=='pong')return
+   if(!remote){d.reply='missing';return}
+   try{
+    d.reply=trust(remote)
+    if(d.reply!=='true')return
+    if(remote.appId!==app){d.reply='wrong-app';return}
+    if(remote.messagePortName!=='OzLink053'){d.reply='wrong-port';return}
+    d.step='ack'
+    send(remote,'ok');finish('ok')
+   }catch(e){d.error=err(e);finish('failed')}
   })
- }catch(e){return finish('port')}
- state='launch'
- setTimeout(function(){if(state==='launch')finish('launchfail')},10000)
- try{tizen.application.launch(app,function(){if(!finished){state='wait';poll()}},function(){finish('launchfail')})}
- catch(e){finish('launchfail')}
+ }catch(e){d.error=err(e);return finish('failed')}
+ d.step='launch';d.launch='pending';d.state='running'
+ setTimeout(function(){if(!finished&&d.launch==='pending'){d.launch='timeout';finish('failed')}},10000)
+ function launchfail(e){if(!finished){d.launch='failed';d.error=err(e);finish('failed')}}
+ try{tizen.application.launch(app,function(){if(!finished){d.launch='ok';poll()}},launchfail)}
+ catch(e){launchfail(e)}
 }
 var server=http.createServer(function(req,res){
-  res.setHeader('Connection','close')
-  res.setHeader('Cache-Control','no-store')
-  if(req.headers.host!=='127.0.0.1:31753'||req.headers.origin!=='https://www.youtube.com'||req.url!=='/ozvena/check053'){
-    res.writeHead(403);res.end();return
-  }
-  res.setHeader('Access-Control-Allow-Origin','https://www.youtube.com')
-  if(req.method==='OPTIONS'){
-    res.setHeader('Access-Control-Allow-Methods','GET')
-    res.setHeader('Access-Control-Allow-Private-Network','true')
-    res.writeHead(204);res.end();return
-  }
-  if(req.method!=='GET'){res.writeHead(405);res.end();return}
-  res.setHeader('Content-Type','application/json')
-  res.end(JSON.stringify({version:'0.5.3',state:state}))
+ res.setHeader('Connection','close')
+ res.setHeader('Cache-Control','no-store')
+ if(req.headers.host!=='127.0.0.1:31754'||req.headers.origin!=='https://www.youtube.com'||req.url!=='/ozvena/check054'){
+  res.writeHead(403);res.end();return
+ }
+ res.setHeader('Access-Control-Allow-Origin','https://www.youtube.com')
+ if(req.method==='OPTIONS'){
+  res.setHeader('Access-Control-Allow-Methods','GET')
+  res.setHeader('Access-Control-Allow-Private-Network','true')
+  res.writeHead(204);res.end();return
+ }
+ if(req.method!=='GET'){res.writeHead(405);res.end();return}
+ res.setHeader('Content-Type','application/json')
+ res.end(JSON.stringify(d))
 })
 server.on('error',function(){})
 server.setTimeout(3000)
-server.listen(31753,'127.0.0.1',function(){
-  setTimeout(launch,4000)
-  setTimeout(function(){server.close()},90000)
+server.listen(31754,'127.0.0.1',function(){
+ setTimeout(launch,4000)
+ setTimeout(function(){server.close()},90000)
 })
 })()
