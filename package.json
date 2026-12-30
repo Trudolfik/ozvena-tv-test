@@ -1,8 +1,8 @@
 {
   "name": "ozvena-tv-probe",
   "appName": "Ozvena TV TEST",
-  "description": "Opakovaný test spojení s aplikací 057",
-  "version": "0.5.7",
+  "description": "Diagnostika příjmu zpráv, pomocná aplikace 057",
+  "version": "0.5.8",
   "packageType": "mods",
   "websiteURL": "https://www.youtube.com/tv",
   "main": "test.js",
