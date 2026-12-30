@@ -1,7 +1,7 @@
 (function(){
 'use strict'
 var http=require('http'),app='OzvLink053.Test',local,watch,finished=false
-var d={version:'0.5.4',state:'start',step:'start',error:'-',local:'-',remote:'-',reply:'-',launch:'-',attempts:0}
+var d={version:'0.5.5',state:'start',step:'start',error:'-',local:'-',remote:'-',reply:'-',launch:'-',attempts:0}
 function err(e){
  var n=e&&e.name
  return ['SecurityError','InvalidAccessError','NotFoundError','UnknownError','InvalidValuesError','TypeMismatchError','NotSupportedError','TypeError','ReferenceError','Error'].indexOf(n)>=0?n:'OtherError'
@@ -27,13 +27,34 @@ function poll(){
  var remote
  try{
   remote=tizen.messageport.requestTrustedRemoteMessagePort(app,'OzLink053')
+  if(remote&&typeof remote.then==='function'){
+   d.step='async'
+   remote.then(probe,rejected)
+   setTimeout(function(){if(!finished&&d.step==='async')finish('timeout')},4000)
+   return
+  }
+  probe(remote)
+ }catch(e){rejected(e)}
+}
+function rejected(e){
+ if(finished)return
+ d.error=err(e)
+ if(d.error==='NotFoundError'||d.error==='UnknownError')return setTimeout(poll,500)
+ finish('failed')
+}
+function probe(remote){
+ if(finished)return
+ d.step='remote'
+ try{
   d.remote=trust(remote)
+  if(remote&&typeof remote.sendMessage!=='function'){d.step='method';return finish('failed')}
+  if(remote&&((remote.appId!==undefined&&remote.appId!==app)||(remote.messagePortName!==undefined&&remote.messagePortName!=='OzLink053'))){d.step='identity';return finish('failed')}
  }catch(e){
   d.error=err(e)
   if(d.error!=='NotFoundError'&&d.error!=='UnknownError')return finish('failed')
   return setTimeout(poll,500)
  }
- if(d.remote!=='true')return finish('failed')
+ if(d.remote!=='true'&&d.remote!=='undefined')return finish('failed')
  d.step='send'
  try{send(remote,'ping')}catch(e){
   d.error=err(e)
@@ -59,7 +80,7 @@ function launch(){
    if(!remote){d.reply='missing';return}
    try{
     d.reply=trust(remote)
-    if(d.reply!=='true')return
+    if(d.reply!=='true'&&d.reply!=='undefined')return
     if(remote.appId!==app){d.reply='wrong-app';return}
     if(remote.messagePortName!=='OzLink053'){d.reply='wrong-port';return}
     d.step='ack'
@@ -76,7 +97,7 @@ function launch(){
 var server=http.createServer(function(req,res){
  res.setHeader('Connection','close')
  res.setHeader('Cache-Control','no-store')
- if(req.headers.host!=='127.0.0.1:31754'||req.headers.origin!=='https://www.youtube.com'||req.url!=='/ozvena/check054'){
+ if(req.headers.host!=='127.0.0.1:31755'||req.headers.origin!=='https://www.youtube.com'||req.url!=='/ozvena/check055'){
   res.writeHead(403);res.end();return
  }
  res.setHeader('Access-Control-Allow-Origin','https://www.youtube.com')
@@ -91,7 +112,7 @@ var server=http.createServer(function(req,res){
 })
 server.on('error',function(){})
 server.setTimeout(3000)
-server.listen(31754,'127.0.0.1',function(){
+server.listen(31755,'127.0.0.1',function(){
  setTimeout(launch,4000)
  setTimeout(function(){server.close()},90000)
 })
