@@ -4,7 +4,7 @@ var http=require('http'),app='OzvLink053.Test'
 var current=null,last=''
 function session(){
 var own,target,run=String(Date.now()),local,watches=[],finished=false
-var d={version:'0.6.0',state:'start',step:'start',error:'-',local:'-',remote:'-',reply:'-',launch:'-',attempts:0,callbacks:0,direct:0,host:0,shape:'-',last:'-',self:'-',regular:'-',bridge:'-'}
+var d={version:'0.6.1',state:'start',step:'start',error:'-',local:'-',remote:'-',reply:'-',launch:'-',attempts:0,callbacks:0,direct:0,host:0,shape:'-',last:'-',self:'-',regular:'-',bridge:'-'}
 function err(e){
  var n=e&&e.name
  return ['SecurityError','InvalidAccessError','NotFoundError','UnknownError','InvalidValuesError','TypeMismatchError','NotSupportedError','TypeError','ReferenceError','Error'].indexOf(n)>=0?n:'OtherError'
@@ -162,9 +162,16 @@ function launch(){
  if(!regular&&!bridge)return finish('failed')
  selfTest()
  d.step='launch';d.launch='pending';d.state='running'
- setTimeout(function(){if(!finished&&d.launch==='pending'){d.launch='timeout';finish('failed')}},10000)
+ var started=false
+ function startPoll(){
+  if(finished||started)return
+  started=true
+  poll()
+ }
+ setTimeout(startPoll,1000)
+ setTimeout(function(){if(!finished&&d.launch==='pending')d.launch='timeout'},10000)
  function launchfail(e){if(!finished){d.launch='failed';d.error=err(e);finish('failed')}}
- try{tizen.application.launch(app,function(){if(!finished){d.launch='ok';poll()}},launchfail)}
+ try{tizen.application.launch(app,function(){if(!finished){d.launch='ok';startPoll()}},launchfail)}
  catch(e){launchfail(e)}
 }
 setTimeout(launch,500)
@@ -174,7 +181,7 @@ return d
 var server=http.createServer(function(req,res){
  res.setHeader('Connection','close')
  res.setHeader('Cache-Control','no-store')
- if(req.headers.host!=='127.0.0.1:31760'||req.headers.origin!=='https://www.youtube.com'||!/^[/]ozvena[/]check060[?]run=[0-9]{10,18}$/.test(req.url)){
+ if(req.headers.host!=='127.0.0.1:31761'||req.headers.origin!=='https://www.youtube.com'||!/^[/]ozvena[/]check061[?]run=[0-9]{10,18}$/.test(req.url)){
   res.writeHead(403);res.end();return
  }
  res.setHeader('Access-Control-Allow-Origin','https://www.youtube.com')
@@ -194,5 +201,5 @@ var server=http.createServer(function(req,res){
 })
 server.on('error',function(){})
 server.setTimeout(3000)
-server.listen(31760,'127.0.0.1')
+server.listen(31761,'127.0.0.1')
 })()
