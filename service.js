@@ -4,7 +4,7 @@ var http=require('http'),app='OzvLink053.Test'
 var current=null,last=''
 function session(){
 var own,target,run=String(Date.now()),local,watches=[],finished=false
-var d={version:'0.5.8',state:'start',step:'start',error:'-',local:'-',remote:'-',reply:'-',launch:'-',attempts:0,callbacks:0,direct:0,host:0,shape:'-',last:'-',self:'-',regular:'-',bridge:'-'}
+var d={version:'0.6.0',state:'start',step:'start',error:'-',local:'-',remote:'-',reply:'-',launch:'-',attempts:0,callbacks:0,direct:0,host:0,shape:'-',last:'-',self:'-',regular:'-',bridge:'-'}
 function err(e){
  var n=e&&e.name
  return ['SecurityError','InvalidAccessError','NotFoundError','UnknownError','InvalidValuesError','TypeMismatchError','NotSupportedError','TypeError','ReferenceError','Error'].indexOf(n)>=0?n:'OtherError'
@@ -30,7 +30,7 @@ function poll(){
  d.step='remote';d.error='-'
  var remote
  try{
-  remote=tizen.messageport.requestTrustedRemoteMessagePort(app,'OzLink057')
+  remote=tizen.messageport.requestTrustedRemoteMessagePort(app,'OzLink060')
   if(remote&&typeof remote.then==='function'){
    d.step='async'
    remote.then(probe,rejected)
@@ -52,7 +52,7 @@ function probe(remote){
  try{
   d.remote=trust(remote)
   if(remote&&typeof remote.sendMessage!=='function'){d.step='method';return finish('failed')}
-  if(remote&&((remote.appId!==undefined&&remote.appId!==app)||(remote.messagePortName!==undefined&&remote.messagePortName!=='OzLink057'))){d.step='identity';return finish('failed')}
+  if(remote&&((remote.appId!==undefined&&remote.appId!==app)||(remote.messagePortName!==undefined&&remote.messagePortName!=='OzLink060'))){d.step='identity';return finish('failed')}
  }catch(e){
   d.error=err(e)
   if(d.error!=='NotFoundError'&&d.error!=='UnknownError')return finish('failed')
@@ -99,16 +99,16 @@ function receive(kind,data,remote){
  try{
   var value=decode(data,0)
   if(value==='self|'+run){d.self='received';return}
-  if(value!=='pong|'+run){d.last=value===null?'format':'different';return}
+  if(value!=='pong|'+run+'|saved'&&value!=='pong|'+run+'|read'){d.last=value===null?'format':'different';return}
   d.last='pong'
   if(!target){d.last='early';return}
   d.reply=trust(remote)
   if(remote){
    if(d.reply!=='true'&&d.reply!=='undefined'){d.last='trust';return}
    if(remote.appId!==undefined&&remote.appId!==app){d.reply='wrong-app';return}
-   if(remote.messagePortName!==undefined&&remote.messagePortName!=='OzLink057'){d.reply='wrong-port';return}
+   if(remote.messagePortName!==undefined&&remote.messagePortName!=='OzLink060'){d.reply='wrong-port';return}
   }
-  d.step='ack'
+  d.storage=value.split('|')[2];d.step='ack'
   send(target,'ok');finish('ok')
  }catch(e){d.error=err(e);finish('failed')}
 }
@@ -127,7 +127,7 @@ function register(kind,fn){
 }
 function selfTest(){
  try{
-  var r=tizen.messageport.requestTrustedRemoteMessagePort(own,'OzReply057')
+  var r=tizen.messageport.requestTrustedRemoteMessagePort(own,'OzReply060')
   function trySend(port){
    if(finished)return
    if(trust(port)!=='true'&&trust(port)!=='undefined'){d.self='trust';return}
@@ -146,7 +146,7 @@ function launch(){
  }catch(e){d.error=err(e);return finish('failed')}
  d.step='local'
  try{
-  local=tizen.messageport.requestTrustedLocalMessagePort('OzReply057')
+  local=tizen.messageport.requestTrustedLocalMessagePort('OzReply060')
   d.local=trust(local)
  }catch(e){d.error=err(e);return finish('failed')}
  if(d.local!=='true')return finish('failed')
@@ -174,7 +174,7 @@ return d
 var server=http.createServer(function(req,res){
  res.setHeader('Connection','close')
  res.setHeader('Cache-Control','no-store')
- if(req.headers.host!=='127.0.0.1:31758'||req.headers.origin!=='https://www.youtube.com'||!/^[/]ozvena[/]check058[?]run=[0-9]{10,18}$/.test(req.url)){
+ if(req.headers.host!=='127.0.0.1:31760'||req.headers.origin!=='https://www.youtube.com'||!/^[/]ozvena[/]check060[?]run=[0-9]{10,18}$/.test(req.url)){
   res.writeHead(403);res.end();return
  }
  res.setHeader('Access-Control-Allow-Origin','https://www.youtube.com')
@@ -194,5 +194,5 @@ var server=http.createServer(function(req,res){
 })
 server.on('error',function(){})
 server.setTimeout(3000)
-server.listen(31758,'127.0.0.1')
+server.listen(31760,'127.0.0.1')
 })()
