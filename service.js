@@ -1,7 +1,10 @@
 (function(){
 'use strict'
-var http=require('http'),app='OzvLink053.Test',local,watch,finished=false
-var d={version:'0.5.5',state:'start',step:'start',error:'-',local:'-',remote:'-',reply:'-',launch:'-',attempts:0}
+var http=require('http'),app='OzvLink053.Test'
+var current=null,last=''
+function session(){
+var local,watch,finished=false
+var d={version:'0.5.6',state:'start',step:'start',error:'-',local:'-',remote:'-',reply:'-',launch:'-',attempts:0}
 function err(e){
  var n=e&&e.name
  return ['SecurityError','InvalidAccessError','NotFoundError','UnknownError','InvalidValuesError','TypeMismatchError','NotSupportedError','TypeError','ReferenceError','Error'].indexOf(n)>=0?n:'OtherError'
@@ -94,10 +97,14 @@ function launch(){
  try{tizen.application.launch(app,function(){if(!finished){d.launch='ok';poll()}},launchfail)}
  catch(e){launchfail(e)}
 }
+setTimeout(launch,500)
+setTimeout(function(){if(!finished)finish('timeout')},31000)
+return d
+}
 var server=http.createServer(function(req,res){
  res.setHeader('Connection','close')
  res.setHeader('Cache-Control','no-store')
- if(req.headers.host!=='127.0.0.1:31755'||req.headers.origin!=='https://www.youtube.com'||req.url!=='/ozvena/check055'){
+ if(req.headers.host!=='127.0.0.1:31756'||req.headers.origin!=='https://www.youtube.com'||!/^[/]ozvena[/]check056[?]run=[0-9]{10,18}$/.test(req.url)){
   res.writeHead(403);res.end();return
  }
  res.setHeader('Access-Control-Allow-Origin','https://www.youtube.com')
@@ -108,12 +115,14 @@ var server=http.createServer(function(req,res){
  }
  if(req.method!=='GET'){res.writeHead(405);res.end();return}
  res.setHeader('Content-Type','application/json')
- res.end(JSON.stringify(d))
+ if(last!==req.url){
+  if(current&&(current.state==='running'||current.state==='start')){res.writeHead(409);res.end();return}
+  last=req.url
+  current=session()
+ }
+ res.end(JSON.stringify(current))
 })
 server.on('error',function(){})
 server.setTimeout(3000)
-server.listen(31755,'127.0.0.1',function(){
- setTimeout(launch,4000)
- setTimeout(function(){server.close()},90000)
-})
+server.listen(31756,'127.0.0.1')
 })()
